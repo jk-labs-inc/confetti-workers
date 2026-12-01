@@ -1,0 +1,3 @@
+# Copy to .dev.vars (git-ignored) and fill in. Never commit real values.
+# At least 32 bytes of random text, for example: openssl rand -base64 32
+MPP_SECRET_KEY=

@@ -1,0 +1,18 @@
+name = "mpp-vote-worker"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+account_id = "9ee018e54b2e51abe3f976f6df6b33e5"
+
+[alias]
+"@modelcontextprotocol/sdk/types.js" = "./src/agentProof/unusedMcpSdk.ts"
+
+[observability]
+enabled = true
+
+[vars]
+TEMPO_RPC_URL = "https://rpc.tempo.xyz"
+TEMPO_TESTNET_RPC_URL = "https://rpc.moderato.tempo.xyz"
+MPP_RECIPIENT_ADDRESS = "0xDc652C746A8F85e18Ce632d97c6118e8a52fa738"
+
+[secrets]
+required = ["MPP_SECRET_KEY"]
