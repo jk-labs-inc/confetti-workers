@@ -15,19 +15,21 @@ const VOTE_UNITS_PER_WHOLE_VOTE = 10n ** 18n;
 const NO_VALUE = "0x0";
 const PROTOCOL_NONCE_KEY = 0n;
 
+const approveCall = (voteChain: VoteChain, contestAddress: Address, units: bigint): VoteCall => ({
+  to: voteChain.voteToken.address,
+  value: NO_VALUE,
+  data: encodeFunctionData({
+    abi: erc20Abi,
+    functionName: "approve",
+    args: [contestAddress, units],
+  }),
+});
+
 export const voteCalls = (
   { voteChain, contestAddress, proposalId }: VoteRequest,
-  { votes, cost }: VoteQuote,
+  { votes, maxCost }: VoteQuote,
 ): VoteCall[] => [
-  {
-    to: voteChain.voteToken.address,
-    value: NO_VALUE,
-    data: encodeFunctionData({
-      abi: erc20Abi,
-      functionName: "approve",
-      args: [contestAddress, cost],
-    }),
-  },
+  approveCall(voteChain, contestAddress, maxCost),
   {
     to: contestAddress,
     value: NO_VALUE,
@@ -37,6 +39,7 @@ export const voteCalls = (
       args: [proposalId, votes * VOTE_UNITS_PER_WHOLE_VOTE],
     }),
   },
+  approveCall(voteChain, contestAddress, 0n),
 ];
 
 const prepareFailure = (error: unknown): RejectedRequest => {

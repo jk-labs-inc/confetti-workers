@@ -54,56 +54,77 @@ const priceRead = async (read: Promise<bigint>): Promise<bigint | null> => {
   }
 };
 
-const balanceRead = async (read: Promise<bigint>): Promise<bigint> => {
+const chainRead = async <T>(description: string, read: Promise<T>): Promise<T> => {
   try {
     return await read;
   } catch (error) {
-    throw chainUnavailable("vote token balance read", error);
+    throw chainUnavailable(description, error);
   }
 };
 
+const votingNotOpen = (state: ContestStateName | undefined): RejectedRequest =>
+  new RejectedRequest("voting_not_open", "Voting is not open on this contest", 409, {
+    contestState: state ?? "unknown",
+  });
+
 export const readVotingSnapshot = async (
   client: TempoClient,
-  { contestAddress, proposalId, voter, voteToken }: VotingLookup,
+  { contestAddress, proposalId, voter, voteToken, priceHoldSeconds }: VotingLookup,
 ): Promise<VotingSnapshot> => {
   const contest = { address: contestAddress, abi: CONTEST_ABI } as const;
 
-  const [stateIndex, voteCurrency, proposal, isProposalDeleted, pricePerVote, voterBalance] =
-    await Promise.all([
-      contestRead("contest state read", client.readContract({ ...contest, functionName: "state" })),
-      contestRead(
-        "vote currency read",
-        client.readContract({ ...contest, functionName: "voteCurrency" }),
-      ),
-      contestRead(
-        "proposal read",
-        client.readContract({ ...contest, functionName: "getProposal", args: [proposalId] }),
-      ),
-      contestRead(
-        "deleted proposal read",
-        client.readContract({ ...contest, functionName: "proposalIsDeleted", args: [proposalId] }),
-      ),
-      priceRead(client.readContract({ ...contest, functionName: "currentPricePerVote" })),
-      balanceRead(
-        client.readContract({
-          address: voteToken.address,
-          abi: erc20Abi,
-          functionName: "balanceOf",
-          args: [voter],
-        }),
-      ),
-    ]);
+  const [
+    stateIndex,
+    voteCurrency,
+    proposal,
+    isProposalDeleted,
+    pricePerVote,
+    contestDeadline,
+    latestBlock,
+    voterBalance,
+  ] = await Promise.all([
+    contestRead("contest state read", client.readContract({ ...contest, functionName: "state" })),
+    contestRead("vote currency read", client.readContract({ ...contest, functionName: "voteCurrency" })),
+    contestRead(
+      "proposal read",
+      client.readContract({ ...contest, functionName: "getProposal", args: [proposalId] }),
+    ),
+    contestRead(
+      "deleted proposal read",
+      client.readContract({ ...contest, functionName: "proposalIsDeleted", args: [proposalId] }),
+    ),
+    priceRead(client.readContract({ ...contest, functionName: "currentPricePerVote" })),
+    contestRead("contest deadline read", client.readContract({ ...contest, functionName: "contestDeadline" })),
+    chainRead("latest block read", client.getBlock()),
+    chainRead(
+      "vote token balance read",
+      client.readContract({
+        address: voteToken.address,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [voter],
+      }),
+    ),
+  ]);
 
   if (!isAddressEqual(voteCurrency, voteToken.address)) throw unsupportedContest();
 
   const state = CONTEST_STATES[stateIndex];
-  if (state !== "active" || pricePerVote === null)
-    throw new RejectedRequest("voting_not_open", "Voting is not open on this contest", 409, {
-      contestState: state ?? "unknown",
-    });
+  if (state !== "active" || pricePerVote === null) throw votingNotOpen(state);
 
   if (!proposal.exists || isProposalDeleted)
     throw new RejectedRequest("proposal_not_found", "This contest has no such entry", 404);
 
-  return { pricePerVote, voterBalance };
+  const holdEnd = latestBlock.timestamp + priceHoldSeconds;
+  const priceHeldUntil = holdEnd < contestDeadline ? holdEnd : contestDeadline;
+  const maxPricePerVote = await priceRead(
+    client.readContract({
+      ...contest,
+      functionName: "currentPricePerVote",
+      blockOverrides: { time: priceHeldUntil },
+    }),
+  );
+  if (maxPricePerVote === null) throw votingNotOpen(state);
+
+  return { pricePerVote, maxPricePerVote, priceHeldUntil, voterBalance };
 };

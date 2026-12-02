@@ -8,9 +8,12 @@ export interface VotingLookup {
   proposalId: bigint;
   voter: Address;
   voteToken: VoteToken;
+  priceHoldSeconds: bigint;
 }
 
 export interface VotingSnapshot {
   pricePerVote: bigint;
+  maxPricePerVote: bigint;
+  priceHeldUntil: bigint;
   voterBalance: bigint;
 }

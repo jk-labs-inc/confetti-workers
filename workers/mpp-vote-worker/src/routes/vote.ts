@@ -5,9 +5,11 @@ import { readVotingSnapshot } from "../contest/voting";
 import { readJsonObject } from "../http/requests";
 import { errorResponse, jsonResponse } from "../http/responses";
 import type { RouteContext } from "../http/types";
-import { quoteVotes } from "../vote/quote";
+import { QUOTE_HOLD_SECONDS, quoteVotes } from "../vote/quote";
 import { parseVoteRequest } from "../vote/request";
 import { prepareUnsignedVote, voteCalls } from "../vote/transaction";
+
+const MILLISECONDS_PER_SECOND = 1000;
 
 export const handleVote = async ({ request, settings }: RouteContext): Promise<Response> => {
   const parsed = parseVoteRequest(await readJsonObject(request.clone()));
@@ -22,7 +24,13 @@ export const handleVote = async ({ request, settings }: RouteContext): Promise<R
 
   const voter = agentWallet.wallet;
   const client = chainClient(voteChain, settings);
-  const snapshot = await readVotingSnapshot(client, { contestAddress, proposalId, voter, voteToken });
+  const snapshot = await readVotingSnapshot(client, {
+    contestAddress,
+    proposalId,
+    voter,
+    voteToken,
+    priceHoldSeconds: QUOTE_HOLD_SECONDS,
+  });
   const quote = quoteVotes(payment, snapshot, voteToken);
   const unsignedVote = await prepareUnsignedVote(client, voteChain, voter, voteCalls(voteRequest, quote));
 
@@ -40,6 +48,8 @@ export const handleVote = async ({ request, settings }: RouteContext): Promise<R
         currency: voteToken.symbol,
         pricePerVote: amount(quote.pricePerVote),
         cost: amount(quote.cost),
+        maxCost: amount(quote.maxCost),
+        validUntil: new Date(Number(quote.validUntil) * MILLISECONDS_PER_SECOND).toISOString(),
         unsignedTransaction: unsignedVote.serialized,
         transaction: unsignedVote.transaction,
       },
