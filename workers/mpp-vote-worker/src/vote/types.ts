@@ -16,6 +16,8 @@ export interface VoteQuote {
   votes: bigint;
   pricePerVote: bigint;
   cost: bigint;
+  maxCost: bigint;
+  validUntil: bigint;
 }
 
 export interface VoteCall {

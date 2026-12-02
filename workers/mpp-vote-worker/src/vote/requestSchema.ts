@@ -1,7 +1,7 @@
 import { VOTE_CHAINS } from "../chains/tempo";
 
 export const VOTE_SUMMARY =
-  "Returns an unsigned Tempo transaction that approves the vote cost and casts whole votes on a Confetti contest entry from the proven wallet. Sign it and broadcast it yourself.";
+  "Returns an unsigned Tempo transaction that casts whole votes on a Confetti contest entry from the proven wallet. It approves at most maxCost, casts the votes, then resets the approval to zero. Sign it and broadcast it yourself before validUntil.";
 
 export const VOTE_REQUEST_BODY = {
   required: true,
@@ -25,7 +25,7 @@ export const VOTE_REQUEST_BODY = {
           payment: {
             type: "string",
             description:
-              "OUSD amount to spend on votes, for example \"2.50\". Buys as many whole votes as it covers at the current price",
+              "Most OUSD to spend on votes, for example \"2.50\". Buys as many whole votes as it covers at the highest price before the quote expires",
           },
         },
       },

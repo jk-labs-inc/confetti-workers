@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { OUSD } from "../../src/chains/tempo";
 import { CONTEST_ABI } from "../../src/contest/abi";
 import type { UnsignedVoteTransaction } from "../../src/vote/types";
-import { FakeTempoChain, type FakeContest } from "../fakes/tempoChain";
+import { FakeTempoChain, LATEST_BLOCK_TIMESTAMP, type FakeContest } from "../fakes/tempoChain";
 import {
   TEST_MPP_RECIPIENT,
   TEST_TEMPO_RPC_URL,
@@ -24,6 +24,9 @@ const CONTEST: Address = "0x9763954880f7dA64979523758c49Cff9041e213a";
 const ENTRY_ID = 74978902165803850372130916465043531233665377159003974457544112979550875494845n;
 const DELETED_ENTRY_ID = 7n;
 const PRICE_PER_VOTE = 31_572n;
+const PRICE_RISE_PER_MINUTE = 7n;
+const QUOTE_HOLD_SECONDS = 300n;
+const SECONDS_IN_WEEK = 604_800n;
 const ACTIVE = 1;
 const QUEUED = 3;
 
@@ -33,12 +36,16 @@ const openContest = (overrides: Partial<FakeContest> = {}): FakeContest => ({
   state: ACTIVE,
   voteCurrency: OUSD.address,
   pricePerVote: PRICE_PER_VOTE,
+  priceRisePerMinute: PRICE_RISE_PER_MINUTE,
+  deadline: LATEST_BLOCK_TIMESTAMP + SECONDS_IN_WEEK,
   proposals: new Map([
     [ENTRY_ID, { deleted: false }],
     [DELETED_ENTRY_ID, { deleted: true }],
   ]),
   ...overrides,
 });
+
+const isoTime = (unixSeconds: bigint): string => new Date(Number(unixSeconds) * 1000).toISOString();
 
 const voteBody = (overrides: Record<string, unknown> = {}) => ({
   chain: "tempoTestnet",
@@ -103,7 +110,7 @@ describe("POST /vote without a wallet proof", () => {
 });
 
 describe("POST /vote with a wallet proof", () => {
-  it("returns an unsigned approve-and-vote transaction for the proven wallet", async () => {
+  it("returns an unsigned approve, vote and approval-reset transaction for the proven wallet", async () => {
     const response = await postVoteAsAgent(agent, voteBody());
 
     expect(response.status).toBe(200);
@@ -123,9 +130,12 @@ describe("POST /vote with a wallet proof", () => {
       currency: "OUSD",
       pricePerVote: "0.031572",
       cost: "0.094716",
+      maxCost: "0.094821",
+      validUntil: isoTime(LATEST_BLOCK_TIMESTAMP + QUOTE_HOLD_SECONDS),
     });
 
-    const [approveCall, voteCall] = body.transaction.calls;
+    expect(body.transaction.calls).toHaveLength(3);
+    const [approveCall, voteCall, resetCall] = body.transaction.calls;
     expect(body.transaction).toMatchObject({
       type: "0x76",
       chainId: tempoModerato.id,
@@ -136,12 +146,43 @@ describe("POST /vote with a wallet proof", () => {
     expect(approveCall?.to).toBe(OUSD.address);
     expect(decodeFunctionData({ abi: erc20Abi, data: approveCall!.data })).toEqual({
       functionName: "approve",
-      args: [CONTEST, 94_716n],
+      args: [CONTEST, 94_821n],
     });
     expect(voteCall?.to).toBe(CONTEST);
     expect(decodeFunctionData({ abi: CONTEST_ABI, data: voteCall!.data })).toEqual({
       functionName: "castVote",
       args: [ENTRY_ID, parseEther("3")],
+    });
+    expect(resetCall?.to).toBe(OUSD.address);
+    expect(decodeFunctionData({ abi: erc20Abi, data: resetCall!.data })).toEqual({
+      functionName: "approve",
+      args: [CONTEST, 0n],
+    });
+  });
+
+  it("reads the vote price now and at the end of the hold window", async () => {
+    await postVoteAsAgent(agent, voteBody());
+
+    expect(testnet.priceReadTimes).toEqual([undefined, LATEST_BLOCK_TIMESTAMP + QUOTE_HOLD_SECONDS]);
+  });
+
+  it("buys fewer votes when the price would rise past the payment before the quote expires", async () => {
+    const response = await postVoteAsAgent(agent, voteBody({ payment: "0.094716" }));
+
+    expect(await response.json()).toMatchObject({ votes: "2", cost: "0.063144", maxCost: "0.063214" });
+  });
+
+  it("holds the price only until the contest deadline", async () => {
+    const deadline = LATEST_BLOCK_TIMESTAMP + 120n;
+    testnet.addContest(CONTEST, openContest({ deadline }));
+
+    const response = await postVoteAsAgent(agent, voteBody());
+
+    expect(testnet.priceReadTimes).toContain(deadline);
+    expect(await response.json()).toMatchObject({
+      votes: "3",
+      maxCost: "0.094758",
+      validUntil: isoTime(deadline),
     });
   });
 
@@ -176,7 +217,7 @@ describe("POST /vote with a wallet proof", () => {
 
     expect(testnet.fillRequests).toHaveLength(1);
     expect(testnet.fillRequests[0]?.from.toLowerCase()).toBe(agent.address.toLowerCase());
-    expect(testnet.fillRequests[0]?.calls).toHaveLength(2);
+    expect(testnet.fillRequests[0]?.calls).toHaveLength(3);
   });
 
   it("reports that voting is not open, with the contest state", async () => {
@@ -223,13 +264,14 @@ describe("POST /vote with a wallet proof", () => {
     expect(await response.json()).toMatchObject({ error: "unsupported_contest" });
   });
 
-  it("rejects a payment below the price of one vote and reports the price", async () => {
+  it("rejects a payment below the price of one vote and reports the prices", async () => {
     const response = await postVoteAsAgent(agent, voteBody({ payment: "0.03" }));
 
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({
       error: "payment_below_vote_price",
       pricePerVote: "0.031572",
+      maxPricePerVote: "0.031607",
     });
   });
 
@@ -242,7 +284,7 @@ describe("POST /vote with a wallet proof", () => {
     expect(await response.json()).toMatchObject({
       error: "insufficient_balance",
       balance: "0.05",
-      cost: "0.094716",
+      maxCost: "0.094821",
     });
     expect(testnet.fillRequests).toHaveLength(0);
   });
